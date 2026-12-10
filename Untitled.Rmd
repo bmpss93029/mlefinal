@@ -1,0 +1,242 @@
+---
+title: "R Notebook"
+output:
+  html_document:
+    df_print: paged
+  pdf_document: default
+---
+
+##load data
+
+```{r}
+#loaded_names <- load("cses_imd.rdata")
+#loaded_names
+#cses <- cses_imd
+```
+
+##data cleaning (CSEES)
+
+```{r}
+library(dplyr)
+library(tidyr)
+
+#cses_party <- cses |>
+  #select(
+   # IMD1006_UNALPHA3, IMD1011_2,
+    #matches("^IMD(3007|5100|5103)_[A-I]$")
+  #) |>
+  #pivot_longer(
+   # cols = matches("^IMD(3007|5100|5103)_[A-I]$"),
+    #names_to = c(".value", "party_slot"),
+    #names_pattern = "^(IMD\\d{4})_([A-I])$"
+  #) |>
+  #transmute(
+   # country = IMD1006_UNALPHA3,
+    #election_month = as.character(IMD1011_2),
+    #party_slot,
+    #placement = as.numeric(IMD3007),
+    #manifesto_id = as.character(IMD5100),
+    #pf_party_id = as.character(IMD5103)
+  #) |>
+  #filter(placement >= 0, placement <= 10) |>
+  #group_by(country, election_month, pf_party_id, manifesto_id) |>
+  #summarise(
+   # perceived_extremity = mean(abs(placement - 5), na.rm = TRUE),
+    #n_ratings = n(),
+    #.groups = "drop"
+  #)
+
+
+#cses_party <- cses_party |>
+ # mutate(
+  #  manifesto_id = na_if(as.character(manifesto_id), "999999"),
+   # pf_party_id = na_if(as.character(pf_party_id), "9999")
+  #)
+
+
+```
+
+## merge v-party
+
+```{r}
+#vparty_filtered<-read_csv("vparty.csv")
+```
+
+```{r}
+#vparty_for_merge <- vparty_filtered |>
+ # filter(year >= 1996, year <= 2021) |>
+  #mutate(
+   # pf_party_id = as.character(pf_party_id),
+    #country_text_id = as.character(country_text_id),
+    #election_month = format(
+     # as.Date(
+      #  historical_date,
+       # tryFormats = c("%Y/%m/%d", "%Y-%m-%d")
+      #),
+      #"%Y%m"
+    #)
+  #) |>
+  #select(
+   # country_text_id, pf_party_id, election_month,
+    #v2papeople, v2paanteli, v2paplur, v2paminor, v2xpa_popul
+  #) |>
+  #distinct()
+
+# 只保留各變數值都相同、且合併鍵唯一的紀錄
+#vparty_unique <- vparty_for_merge |>
+  #add_count(country_text_id, pf_party_id, election_month) |>
+ # filter(n == 1) |>
+  #select(-n)
+
+# 從 CSES 原表重新合併，避免沿用先前的 V-Party 結果
+#cses_base <- cses_party |>
+ # mutate(
+  #  country = as.character(country),
+   # pf_party_id = na_if(as.character(pf_party_id), "9999"),
+    #election_month = as.character(election_month)
+  #)
+
+#analysis_data <- cses_base |>
+ # left_join(
+  #  vparty_unique,
+   # by = c(
+    #  "country" = "country_text_id",
+     # "pf_party_id",
+      #"election_month"
+  #  )
+  #)
+```
+
+```{r}
+#nrow(cses_party)
+#nrow(analysis_data)
+```
+
+## manifesto project
+
+```{r}
+#manifesto<-read_csv("MPDataset_MPDS2025a.csv")
+
+#library(dplyr)
+
+#manifesto_key <- manifesto %>%
+  #filter(date >= 199601, date <= 202112) %>%
+  #transmute(
+  #  manifesto_id = as.character(party),
+   # election_month = as.character(date),
+   # rile
+ # )
+
+#analysis_data <- analysis_data %>%
+ # mutate(
+  #  manifesto_id = na_if(as.character(manifesto_id), "999999"),
+   # election_month = as.character(election_month)
+#  ) %>%
+  #left_join(
+  #  manifesto_key,
+   # by = c("manifesto_id", "election_month")
+#  ) %>%
+#  mutate(manifesto_extremity = abs(rile))
+
+#write.csv(analysis_data, "analysis_data.csv", row.names = FALSE)
+
+```
+
+#test #hypothesis1
+
+```{r}
+
+analysis_data<-read.csv("analysis_data.csv")
+
+analysis_data$year <- substr(as.character(analysis_data$election_month), 1, 4) #to get year variable
+
+model_data <- na.omit(
+  analysis_data[, c("perceived_extremity", "manifesto_extremity","year","country")]) ## remove NA data first or I cannot run my MLE
+
+model_data$year <- factor(model_data$year)
+
+yy <- model_data$perceived_extremity
+?model.matrix 
+##by expanding factors to a set of dummy variables ## this part: using model.matrix I ask Chatgpt because cbind cannot work
+XX <- model.matrix( ~ manifesto_extremity + country + year, data = model_data)
+
+
+
+negll <- function(p){                 
+  k <- ncol(XX)
+  b <- p[1:k]; s <- exp(p[k+1])
+  -sum(dnorm(yy, mean = XX %*% b, sd = s, log = TRUE))}
+
+k <- ncol(XX)
+fit <- optim(c(mean(yy), rep(0, k - 1), log(sd(yy))), negll, method="BFGS", hessian=TRUE)
+
+## not quite sure how to add cluster standard on mle se
+##table1
+beta_mle <- fit$par[1:k]
+se_mle <- sqrt(diag(solve(fit$hessian)))[1:k]
+z <- beta_mle / se_mle
+pvalue <- 2 * (1 - pnorm(abs(z)))
+
+
+mle_table <- data.frame(
+  Estimate = beta_mle,
+  SE = se_mle,
+  z = z,
+  p = pvalue,
+  row.names = colnames(XX))
+
+mle_table
+length(yy)
+```
+
+## hypothesis 4
+
+```{r}
+analysis_data$year <- substr(as.character(analysis_data$election_month), 1, 4) #get year variable
+
+model_data <- na.omit(
+  analysis_data[, c("perceived_extremity", "manifesto_extremity","year","country","v2papeople","v2paplur")]) ## remove NA data first
+
+model_data$year <- factor(model_data$year)
+
+yy <- model_data$perceived_extremity
+?model.matrix 
+##by expanding factors to a set of dummy variables ## this part: using model.matrix I ask Chatgpt because cbind cannot work
+XX <- model.matrix( ~ manifesto_extremity * v2papeople * v2paplur + country + year, data = model_data)
+
+
+
+negll <- function(p){                 
+  k <- ncol(XX)
+  b <- p[1:k]; s <- exp(p[k+1])
+  -sum(dnorm(yy, mean = XX %*% b, sd = s, log = TRUE))}
+
+k <- ncol(XX)
+fit <- optim(c(mean(yy), rep(0, k - 1), log(sd(yy))), negll, method="BFGS", hessian=TRUE)
+
+## not quite sure how to add cluster standard on mle se
+##table2
+beta_mle <- fit$par[1:k]
+se_mle <- sqrt(diag(solve(fit$hessian)))[1:k]
+z <- beta_mle / se_mle
+pvalue <- 2 * (1 - pnorm(abs(z)))
+
+
+mle_table <- data.frame(
+  Estimate = beta_mle,
+  SE = se_mle,
+  z = z,
+  p = pvalue,
+  row.names = colnames(XX))
+
+print(mle_table)
+length(yy)
+```
+
+```{r}
+#check hypothesis4
+#model <- lm(perceived_extremity ~ manifesto_extremity*v2papeople*v2paplur + country + year, data = analysis_data)
+#stargazer(model,type="text")
+#summary(model)
+
+```
